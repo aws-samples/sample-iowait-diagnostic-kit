@@ -1,0 +1,31 @@
+; Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+; SPDX-License-Identifier: MIT-0
+;
+; psync-randread.fio - synchronous random reads, one request in flight per thread
+;
+; This is the job lab/ab-compare.sh runs, for people who prefer to run fio by hand.
+; It generates load: point DIR at a scratch directory on a dedicated TEST volume.
+;
+;   DIR=/mnt/scratch fio lab/fio/psync-randread.fio
+;
+; Why this shape: with one outstanding request per thread, every I/O ends with
+; the CPU going idle and being woken by the completion. That is exactly the
+; pattern where %iowait accounting and CPU idle-state wake-up latency show up.
+[global]
+directory=${DIR}
+filename=iowait-lab.test
+size=8G
+direct=1
+ioengine=psync
+rw=randread
+bs=16k
+iodepth=1
+numjobs=4
+thread=1
+time_based=1
+runtime=120
+group_reporting=1
+randrepeat=0
+norandommap=1
+
+[psync-randread]

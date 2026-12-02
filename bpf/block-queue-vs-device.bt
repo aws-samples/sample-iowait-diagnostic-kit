@@ -1,0 +1,64 @@
+#!/usr/bin/env bpftrace
+/*
+ * Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * SPDX-License-Identifier: MIT-0
+ *
+ * block-queue-vs-device.bt - split block-layer time into "waiting" and "serving"
+ *
+ *   queue_us   block_rq_insert -> block_rq_issue    time waiting inside the OS
+ *   device_us  block_rq_issue  -> block_rq_complete time the device/driver took
+ *                                                    (for EBS this includes the network)
+ *   total_us   block_rq_insert -> block_rq_complete  both
+ *
+ * Reading it:
+ *   device_us dominates  => the volume (type, IOPS, throughput, back end) is the bottleneck
+ *   queue_us dominates   => requests wait on the host: queue depth, scheduler, concurrency
+ *   neither is large     => the block layer is not slow; look above it, or at the CPU
+ *
+ * If no queue_us histogram is printed, requests were issued without being
+ * inserted into a software queue (for example with the "none" scheduler).
+ * That itself indicates no waiting in the software queue; cross-check with
+ * iostat aqu-sz.
+ *
+ * Tracepoints only (no kprobes); overhead is one hash update per I/O event.
+ * Run:  sudo bpftrace block-queue-vs-device.bt        (stop with Ctrl-C, or use timeout)
+ */
+
+BEGIN
+{
+    printf("Tracing block request queue/device time; Ctrl-C to print.\n");
+}
+
+tracepoint:block:block_rq_insert
+{
+    @inserted[args->dev, args->sector] = nsecs;
+}
+
+tracepoint:block:block_rq_issue
+{
+    $t = @inserted[args->dev, args->sector];
+    if ($t) {
+        @queue_us = hist((nsecs - $t) / 1000);
+    }
+    @issued[args->dev, args->sector] = nsecs;
+}
+
+tracepoint:block:block_rq_complete
+{
+    $i = @issued[args->dev, args->sector];
+    if ($i) {
+        @device_us = hist((nsecs - $i) / 1000);
+        delete(@issued[args->dev, args->sector]);
+    }
+    $t = @inserted[args->dev, args->sector];
+    if ($t) {
+        @total_us = hist((nsecs - $t) / 1000);
+        delete(@inserted[args->dev, args->sector]);
+    }
+}
+
+END
+{
+    clear(@inserted);
+    clear(@issued);
+}

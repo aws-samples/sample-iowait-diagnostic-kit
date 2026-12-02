@@ -1,0 +1,34 @@
+#!/usr/bin/env bpftrace
+/*
+ * Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * SPDX-License-Identifier: MIT-0
+ *
+ * fs-layer.bt - file system read path time, to place the file system between
+ *               the application (vfs_read) and the block layer
+ *
+ * This file is a template. Replace FS_READ_ITER with the read entry point of
+ * your file system and run it; the orchestrator does that for you when you use
+ * --deep (xfs_file_read_iter for XFS, ext4_file_read_iter for ext4).
+ *
+ *   fs_read_us   time inside the file system's read_iter
+ *
+ * Reading it: if vfs_read time is close to fs_read time, which is close to the
+ * block device time, then the file system adds no meaningful overhead: all the
+ * time is spent waiting for the device.
+ *
+ * Run:  sed 's/FS_READ_ITER/xfs_file_read_iter/' fs-layer.bt > /tmp/fs.bt
+ *       sudo bpftrace /tmp/fs.bt [PID]
+ */
+
+BEGIN
+{
+    printf("Tracing FS_READ_ITER latency; Ctrl-C to print.\n");
+}
+
+kprobe:FS_READ_ITER /$1 == 0 || pid == $1/ { @fsr[tid] = nsecs; }
+kretprobe:FS_READ_ITER /@fsr[tid]/         { @fs_read_us = hist((nsecs - @fsr[tid]) / 1000); delete(@fsr[tid]); }
+
+END
+{
+    clear(@fsr);
+}

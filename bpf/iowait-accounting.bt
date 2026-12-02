@@ -1,0 +1,35 @@
+#!/usr/bin/env bpftrace
+/*
+ * Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * SPDX-License-Identifier: MIT-0
+ *
+ * iowait-accounting.bt - how the kernel books idle time on this host
+ *
+ * When a CPU is idle, the kernel decides whether that idle time is "iowait" or
+ * plain "idle" by asking nr_iowait_cpu(): the number of tasks that went to
+ * sleep on THIS CPU while waiting for I/O. If it returns 1 or more, the idle
+ * time is booked as iowait.
+ *
+ * So %iowait depends on where I/O-blocked tasks sleep and wake, not only on
+ * how long the I/O takes. This histogram shows how often each CPU finds a
+ * sleeper "waiting for I/O" when it books idle time:
+ *
+ *   mostly 0   => idle time is booked as plain idle (low %iowait)
+ *   mostly >=1 => idle time is booked as iowait (high %iowait)
+ *
+ * Run it on both hosts under the same workload and compare the shapes.
+ * Read-only; the probe fires on the idle-accounting path only.
+ *
+ * Run:  sudo bpftrace iowait-accounting.bt        (stop with Ctrl-C, or use timeout)
+ * Needs a kernel that has the nr_iowait_cpu symbol (check: bpftrace -l 'kprobe:nr_iowait_cpu').
+ */
+
+BEGIN
+{
+    printf("Sampling nr_iowait_cpu() return values; Ctrl-C to print the histogram.\n");
+}
+
+kretprobe:nr_iowait_cpu
+{
+    @nr_iowait_seen_at_idle_accounting = lhist(retval, 0, 8, 1);
+}

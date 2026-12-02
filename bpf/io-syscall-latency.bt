@@ -1,0 +1,42 @@
+#!/usr/bin/env bpftrace
+/*
+ * Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * SPDX-License-Identifier: MIT-0
+ *
+ * io-syscall-latency.bt - what the application sees: read / write / fsync time
+ *
+ *   vfs_read_us   time spent inside vfs_read()
+ *   vfs_write_us  time spent inside vfs_write()
+ *   fsync_us      time spent inside vfs_fsync()   (the usual durability cost)
+ *
+ * Compare these with the block-layer histograms (block-queue-vs-device.bt).
+ * If application-visible time is about the same as the block-layer device time,
+ * all the time is spent waiting for the device. If it is much larger, look at
+ * the file system, the page cache, or locks.
+ *
+ * kprobes on three VFS entry points: moderate overhead on a very busy host.
+ * Try it on a non-critical host first; the orchestrator only runs it with --deep.
+ *
+ * Run:  sudo bpftrace io-syscall-latency.bt [PID]     (PID 0 or omitted = all processes)
+ */
+
+BEGIN
+{
+    printf("Tracing vfs_read / vfs_write / vfs_fsync latency; Ctrl-C to print.\n");
+}
+
+kprobe:vfs_read /$1 == 0 || pid == $1/  { @rd[tid] = nsecs; }
+kretprobe:vfs_read /@rd[tid]/           { @vfs_read_us = hist((nsecs - @rd[tid]) / 1000); delete(@rd[tid]); }
+
+kprobe:vfs_write /$1 == 0 || pid == $1/ { @wr[tid] = nsecs; }
+kretprobe:vfs_write /@wr[tid]/          { @vfs_write_us = hist((nsecs - @wr[tid]) / 1000); delete(@wr[tid]); }
+
+kprobe:vfs_fsync /$1 == 0 || pid == $1/ { @fs[tid] = nsecs; }
+kretprobe:vfs_fsync /@fs[tid]/          { @fsync_us = hist((nsecs - @fs[tid]) / 1000); delete(@fs[tid]); }
+
+END
+{
+    clear(@rd);
+    clear(@wr);
+    clear(@fs);
+}
